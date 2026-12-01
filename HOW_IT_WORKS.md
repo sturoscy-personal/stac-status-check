@@ -1,21 +1,6 @@
 # How the STAC topic healthcheck works
 
-A single read-only Python service (FastAPI + `confluent-kafka`) that watches a set of Kafka topics on
-Confluent Cloud, evaluates their health, and serves the result as JSON, Prometheus metrics, and a live web page.
-
-## Architecture
-
-```
-                         ┌──────────────────────── app (one process) ────────────────────────┐
- Kafka / Confluent       │                                                                    │
- Cloud cluster  ◄────────┤  tail thread    Consumer #1: manual assign, latest offset, no      │
-                         │                 commits. Fills per-topic ring buffers.             │
-                ◄────────┤  check thread   AdminClient + Consumer #2 ("-meta"): metadata,    │──► /status /metrics
-                         │                 offsets, timestamps, groups, configs, evaluation.  │──► /diagnostics
-                         │                                  │                                 │──► /snapshot/{topic}
-                         │            in-memory state ──────┴─► pub/sub ─► /stream (SSE) ────┼──► web UI (/)
-                         └────────────────────────────────────────────────────────────────────┘
-```
+A single read-only Python service (FastAPI + `confluent-kafka`) that watches a set of Kafka topics on Confluent Cloud, evaluates their health, and serves the result as JSON,  and a live web page.
 
 Files:
 
@@ -23,7 +8,6 @@ Files:
 |---|---|
 | `app/collector.py` | Both background threads, per-topic stats, group discovery, error capture |
 | `app/health.py` | Pure evaluation logic (thresholds to ok/warn/crit); unit-tested without Kafka |
-| `app/diagnostics.py` | Network probe (internal only), redacted config, error-to-hint mapping |
 | `app/config.py` | All settings, read from environment variables |
 | `app/main.py` | HTTP API and SSE stream |
 | `app/static/index.html` | Single-page UI |
@@ -64,8 +48,7 @@ Metrics API, which this service does not use).
 
 ## Health checks
 
-Each topic gets a status of `ok`, `warn`, or `crit`. The worst check wins, and the overall status is the
-worst topic.
+Each topic gets a status of `ok`, `warn`, or `crit`. The worst check wins, and the overall status is the worst topic.
 
 | Check | Applies to | warn | crit |
 |---|---|---|---|
@@ -98,23 +81,10 @@ Lag = topic end offset minus the group's committed offset, summed over partition
 | `/healthz` | Liveness: process is up |
 | `/readyz` | Readiness: broker reachable and first cycle complete (else 503) |
 | `/status` | Full per-topic report. 503 if `crit`; `?strict=true` also 503 on `warn` |
-| `/diagnostics` | Redacted config, broker reachability, Kafka error categories with hints, group discovery and check-loop health (no addresses, paths or raw errors) |
 | `/snapshot/{topic}?n=50` | Last N messages seen since startup |
 | `/stream` | Server-Sent Events (`status`, `message`) |
-| `/metrics` | Prometheus: `stac_topic_status`, `stac_topic_msgs_per_sec`, `stac_topic_lag`, `stac_overall_status` |
+| `/metrics` | `stac_topic_status`, `stac_topic_msgs_per_sec`, `stac_topic_lag`, `stac_overall_status` |
 | `/` | Web UI; click a topic row for partition table, config, and filtered live tail |
-
-## Troubleshooting
-
-Start with `/diagnostics`.
-
-- **`state: starting`**: the first cycle has not finished. Check `check_loop.step` and `step_age_s` to see where it is.
-- **`network_probe` error**: DNS, TCP, or TLS problem. For a private CA set `KAFKA_SSL_CA_LOCATION` and mount the file.
-- **`client_errors` with auth hints**: wrong SASL username, password, or mechanism. Confluent Cloud API keys use `PLAIN`.
-- **Topic `UNKNOWN_TOPIC_OR_PART`**: wrong name, or the key lacks Describe on that topic.
-- **Group authorization errors**: the key needs Describe on the consumer groups.
-- **Config blank**: the key lacks DescribeConfigs; harmless.
-- **Verbose logs**: set `KAFKA_DEBUG=security,broker` and check `docker compose logs`.
 
 ## Required permissions (Kafka ACLs)
 
@@ -152,11 +122,3 @@ Defaults below apply when a variable is unset.
 | `PAYLOAD_MAX_CHARS` | `500` | Payload truncation |
 | `REDACT_FIELDS` | `password,secret,token,authorization,api_key` | JSON keys masked |
 | `HEALTHCHECK_GROUP_ID` | `stac-healthcheck` | Group id used by the service's own consumers |
-
-## Design notes and limits
-
-- Read-only: no commits, no group membership for the tail, no topic creation.
-- Run a single replica. State is in memory; two replicas simply keep independent buffers.
-- The live tail starts empty after each restart.
-- Size is an estimate. Last and oldest times are message timestamps, which a producer can skew.
-- `/metrics` and `/status` serve cached results from the last cycle and never block on Kafka.
