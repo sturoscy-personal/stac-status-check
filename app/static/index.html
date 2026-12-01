@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>STAC Topic Health</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#141417; --panel:#1f1f26; --line:#33333d; --fg:#e8e8ee; --mut:#9a9aa8;
+          --ok:#3ecf8e; --warn:#f5a524; --crit:#f31260; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 -apple-system,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid var(--line); }
+  h1 { font-size:20px; margin:0; font-weight:600; }
+  .pill { padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; text-transform:uppercase; }
+  .ok { background:#3ecf8e22; color:var(--ok); } .warn { background:#f5a52422; color:var(--warn); }
+  .crit { background:#f3126022; color:var(--crit); }
+  .mut { color:var(--mut); font-size:12px; }
+  main { padding:16px 20px; display:grid; gap:16px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { padding:8px 12px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; font-size:12px; }
+  tr.sel { outline:1px solid #6d5dfc; cursor:pointer; } tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#272731; }
+  .checks div { font-size:12px; color:var(--mut); } .checks .warn, .checks .crit { background:none; }
+  #tail { background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  #tailhead { display:flex; justify-content:space-between; padding:10px 12px; border-bottom:1px solid var(--line); }
+  #msgs { height:340px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; padding:8px 12px; }
+  .msg { white-space:pre-wrap; word-break:break-all; border-bottom:1px dotted var(--line); padding:2px 0; }
+  .msg .meta { color:var(--mut); }
+  button { background:#272731; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  /* Tooltips, after Material 3: "rich" (surface, headline + supporting text) and "plain" (inverse surface). */
+  #tip { position:fixed; z-index:1000; pointer-events:none; opacity:0; transform:scale(.96); transform-origin:top left;
+         transition:opacity .12s ease, transform .12s ease; box-sizing:border-box; }
+  #tip.show { opacity:1; transform:none; }
+  #tip.rich { max-width:380px; padding:12px 16px 14px; border-radius:12px; background:#2c2c37; color:var(--fg);
+              border:1px solid #3d3d4a; box-shadow:0 1px 3px rgba(0,0,0,.4), 0 6px 16px rgba(0,0,0,.45); }
+  #tip .head { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; margin-bottom:6px; }
+  #tip .dot { width:8px; height:8px; border-radius:50%; background:var(--mut); flex:none; }
+  #tip .dot.stuck, #tip .dot.failed { background:var(--crit); } #tip .dot.mixed, #tip .dot.pending { background:var(--warn); }
+  #tip .body { font-size:13px; line-height:18px; color:#cfcfdb; } #tip .body p { margin:0 0 6px; }
+  #tip .reason { margin:8px 0; padding:6px 10px; border-left:3px solid var(--crit); background:#f3126014; border-radius:0 6px 6px 0;
+                 font:12px/17px ui-monospace,Menlo,monospace; color:var(--fg); word-break:break-word; }
+  #tip .reason b { display:block; font:500 11px -apple-system,Segoe UI,Roboto,sans-serif; color:var(--mut); text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+  #tip .foot { margin-top:8px; padding-top:8px; border-top:1px solid #3d3d4a; font-size:12px; color:var(--mut); }
+  #tip.plain { max-width:300px; padding:4px 10px; border-radius:6px; background:#e6e6ef; color:#17171c; font-size:12px; line-height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>STAC Topic Health</h1>
+  <span id="overall" class="pill crit">connecting</span>
+  <span id="meta" class="mut"></span>
+</header>
+<main>
+  <div id="banner" style="display:none;background:#f3126018;border:1px solid #f3126055;border-radius:8px;padding:10px 14px;font-size:13px"></div>
+  <section id="tx" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:12px;flex-wrap:wrap">
+      <span><b>Transaction outcomes</b> <span id="txmeta" class="mut"></span></span>
+      <span>
+        <select id="txnode" title="Node that reported the outcome" style="background:#272731;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px"><option value="">all nodes</option></select>
+        <input id="txkey" placeholder="item id (exact)" size="38" style="background:#272731;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
+        <select id="txstate" style="background:#272731;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
+          <option value="attention" selected>needs attention</option><option value="">all states</option>
+          <option>stuck</option><option>failed</option><option>mixed</option><option>pending</option><option>succeeded</option>
+        </select>
+        <select id="txage" title="Transaction time" style="background:#272731;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
+          <option value="">last 24 hours</option><option value="max:900">last 15 min</option><option value="max:3600">last hour</option>
+          <option value="max:21600">last 6 hours</option><option value="min:900">older than 15 min</option>
+        </select>
+        <button id="txrefresh">Refresh</button>
+      </span>
+    </div>
+    <div id="txcounts" style="margin-bottom:8px"></div>
+    <div id="txlist"></div>
+    <div id="txpager" style="margin-top:8px"></div>
+  </section>
+  <table>
+    <thead><tr><th>Topic</th><th>Status</th><th>Parts</th><th>Messages</th><th>Est. size</th><th>Produced/s (5m)</th><th>Last msg</th><th>Oldest msg</th><th>Lag</th><th>Checks</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <section id="details" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px"></section>
+  <section id="recent" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px"></section>
+  <section id="tail">
+    <div id="tailhead">
+      <span>Live tail: <b id="seltopic">all topics</b> <span class="mut">(click a row to filter)</span></span>
+      <span><button id="pause">Pause</button> <button id="clear">Clear</button></span>
+    </div>
+    <div id="msgs"></div>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+<script>
+const $ = id => document.getElementById(id);
+let selected = null, paused = false, lastStatus = null;
+const MAX_LINES = 500;
+
+function ago(ts) {
+  if (!ts) return "—";
+  const s = Math.max(0, Math.floor(Date.now()/1000 - ts));
+  if (s < 90) return s + "s ago";
+  if (s < 5400) return Math.round(s/60) + "m ago";
+  return Math.round(s/3600) + "h ago";
+}
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function short(t) { return t; } // show full topic names
+function fmtNum(n) { return n == null ? "—" : n.toLocaleString(); }
+function fmtBytes(b) {
+  const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return b.toFixed(i ? 1 : 0) + " " + u[i];
+}
+function fmtDur(s) {
+  if (s == null) return "—";
+  if (s < 3600) return Math.round(s/60) + "m";
+  if (s < 172800) return (s/3600).toFixed(1) + "h";
+  return (s/86400).toFixed(1) + "d";
+}
+function renderDetails() {
+  const t = lastStatus && lastStatus.topics.find(x => x.topic === selected);
+  const box = $("details");
+  if (!t || !t.partition_details) { box.style.display = "none"; return; }
+  const cfg = t.config || {};
+  box.style.display = "block";
+  box.innerHTML = `<div style="margin-bottom:8px"><b>${esc(short(t.topic))}</b>
+    <span class="mut"> · data span ${fmtDur(t.data_span_seconds)} · avg msg ${t.avg_message_bytes ?? "—"} B
+    · retention ${cfg["retention.ms"] ? fmtDur(cfg["retention.ms"]/1000) : "—"} · cleanup ${esc(cfg["cleanup.policy"] ?? "—")}
+    · min ISR ${esc(cfg["min.insync.replicas"] ?? "—")}${cfg["retention.bytes"] && cfg["retention.bytes"] !== "-1" ? " · retention.bytes " + fmtBytes(+cfg["retention.bytes"]) : ""}</span></div>
+    <table><thead><tr><th>Partition</th><th>Leader</th><th>In-sync / replicas</th><th>Low</th><th>High</th><th>Messages</th><th>Newest</th><th>Oldest</th></tr></thead><tbody>
+    ${t.partition_details.map(p => `<tr><td>${p.partition}</td><td>${p.leader}</td>
+      <td class="${p.in_sync < p.replicas ? 'warn' : ''}">${p.in_sync}/${p.replicas}</td>
+      <td>${fmtNum(p.low)}</td><td>${fmtNum(p.high)}</td><td>${fmtNum(p.messages)}</td>
+      <td>${ago(p.newest_message_ts)}</td><td>${ago(p.oldest_message_ts)}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+
+function renderStatus(s) {
+  lastStatus = s;
+  $("overall").className = "pill " + s.overall;
+  $("overall").textContent = !s.checked_at ? (s.state || "starting") : (s.broker_connected ? s.overall : "broker down");
+  const ds = s.diagnostics_summary || {};
+  const msgs = [];
+  if (!s.broker_connected || !s.checked_at) {
+    if (s.state && s.state !== "ok") msgs.push("State: " + s.state);
+    if (ds.latest_client_error) msgs.push("Kafka error: " + ds.latest_client_error.error + (ds.latest_client_error.hint ? " — " + ds.latest_client_error.hint : ""));
+  }
+  (ds.config_warnings || []).forEach(w => msgs.push("Config: " + w));
+  $("banner").innerHTML = msgs.map(m => "<div>" + esc(m) + "</div>").join("") +
+    (msgs.length ? '<div class="mut"><a href="/diagnostics" style="color:#9a9aff">Full diagnostics</a></div>' : "");
+  $("banner").style.display = msgs.length ? "block" : "none";
+  $("meta").textContent = s.checked_at ? "checked " + ago(s.checked_at) + " · uptime " + s.uptime_seconds + "s" : "";
+  $("rows").innerHTML = s.topics.map(t => `
+    <tr data-topic="${esc(t.topic)}" class="${t.topic===selected?'sel':''}">
+      <td>${esc(short(t.topic))}</td>
+      <td><span class="pill ${t.status}">${t.status}</span></td>
+      <td>${t.partitions ?? "—"}</td>
+      <td>${fmtNum(t.total_messages)}</td>
+      <td title="${esc(t.est_size_note || '')}">${t.est_size_bytes != null ? "~" + fmtBytes(t.est_size_bytes) : "—"}</td>
+      <td>${t.produced_msgs_per_sec_5m ?? "—"}</td>
+      <td>${ago(t.last_message_ts)}</td>
+      <td title="data span">${ago(t.oldest_message_ts)}</td>
+      <td>${Object.keys(t.lag).length ? Object.entries(t.lag).map(([g,l])=>esc(g)+((t.lag_group_states||{})[g] ? " ("+esc(t.lag_group_states[g].toLowerCase())+")" : "")+": "+fmtNum(l)).join("<br>") : "—"}</td>
+      <td class="checks">${t.checks.map(c=>`<div class="${c.status}">${esc(c.check)}: ${esc(c.detail)}</div>`).join("")}</td>
+    </tr>`).join("");
+  document.querySelectorAll("#rows tr").forEach(tr => tr.onclick = () => selectTopic(tr.dataset.topic));
+  renderDetails();
+}
+
+async function loadRecent() {
+  const box = $("recent");
+  if (!selected) { box.style.display = "none"; return; }
+  const topic = selected;
+  box.style.display = "block";
+  box.innerHTML = `<div class="mut">Loading last 10 messages…</div>`;
+  let rows = [], err = null;
+  try {
+    const r = await fetch("/recent/" + encodeURIComponent(topic) + "?n=10");
+    if (r.ok) rows = (await r.json()).messages; else err = "HTTP " + r.status;
+  } catch (e) { err = String(e); }
+  if (selected !== topic) return; // selection changed while loading
+  const fmt = ts => ts ? new Date(ts*1000).toLocaleString(undefined, {year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "—";
+  box.innerHTML = `<div style="margin-bottom:8px;display:flex;justify-content:space-between">
+      <span><b>Last 10 messages</b> <span class="mut">· ${esc(short(topic))} · metadata only</span></span>
+      <button id="recentRefresh">Refresh</button></div>` +
+    (err ? `<div class="crit pill">${esc(err)}</div>` :
+     !rows.length ? `<div class="mut">No messages in this topic.</div>` :
+     `<table><thead><tr><th>Timestamp</th><th>Age</th><th>Partition</th><th>Offset</th><th>Size</th><th>Key</th><th>Time type</th></tr></thead><tbody>` +
+     rows.map(m => `<tr><td>${fmt(m.timestamp)}</td><td>${ago(m.timestamp)}</td><td>${m.partition}</td><td>${fmtNum(m.offset)}</td>
+       <td>${m.size} B</td><td>${m.key ? esc(m.key) : "—"}</td><td class="mut">${esc(m.timestamp_type || "—")}</td></tr>`).join("") +
+     `</tbody></table>`);
+  $("recentRefresh").onclick = loadRecent;
+}
+
+async function selectTopic(t) {
+  selected = (selected === t) ? null : t;
+  $("seltopic").textContent = selected ? short(selected) : "all topics";
+  $("msgs").innerHTML = "";
+  if (lastStatus) renderStatus(lastStatus);
+  loadRecent();
+  const topics = selected ? [selected] : (lastStatus ? lastStatus.topics.map(x=>x.topic) : []);
+  let all = [];
+  for (const tp of topics) {
+    const r = await fetch("/snapshot/" + encodeURIComponent(tp) + "?n=30");
+    if (r.ok) all = all.concat((await r.json()).messages);
+  }
+  all.sort((a,b) => a.received_at - b.received_at).forEach(addMsg);
+}
+
+function addMsg(m) {
+  if (selected && m.topic !== selected) return;
+  const el = document.createElement("div");
+  el.className = "msg";
+  const time = new Date(m.received_at*1000).toLocaleTimeString();
+  el.innerHTML = `<span class="meta">${time} ${esc(short(m.topic))} p${m.partition}@${m.offset} ${m.size}B${m.key?" key="+esc(m.key):""}</span>\n${esc(m.payload)}`;
+  const box = $("msgs");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.appendChild(el);
+  while (box.children.length > MAX_LINES) box.removeChild(box.firstChild);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+const attr = v => esc(v).replace(/"/g, "&quot;");
+// --- tooltip: one floating element, driven by data-tip / data-tip-kind / data-tip-state on any element ---
+const tip = $("tip"); let tipEl = null, tipTimer = null, mx = 0, my = 0;
+function buildTip(text, kind, state) {
+  tip.className = kind; tip.textContent = "";
+  if (kind === "plain") { tip.textContent = text; return; }
+  const lines = text.split("\n"), m = /^(\w+): ([\s\S]*)$/.exec(lines[0]);
+  const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  const head = mk("div", "head"); head.append(mk("span", "dot " + (state || "")), mk("span", null, m ? m[1] : lines[0]));
+  const body = mk("div", "body");
+  if (m && m[2]) body.append(mk("p", null, m[2]));
+  const foot = [];
+  for (const l of lines.slice(1)) {
+    const r = /^Reason \((.+?)\): (.*)$/.exec(l);
+    if (r) { const b = mk("div", "reason"); b.append(mk("b", null, "Reason · " + r[1]), document.createTextNode(r[2])); body.append(b); }
+    else if (/^Transaction:/.test(l)) foot.push(l);
+    else body.append(mk("p", null, l));
+  }
+  tip.append(head, body);
+  if (foot.length) tip.append(mk("div", "foot", foot.join(" ")));
+}
+function placeTip() {
+  const pad = 12, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = mx + 14, y = my + 18;
+  if (x + w > innerWidth - pad) x = Math.max(pad, mx - w - 14);
+  if (y + h > innerHeight - pad) y = Math.max(pad, my - h - 14);
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { clearTimeout(tipTimer); tipEl = null; tip.classList.remove("show"); }
+document.addEventListener("mousemove", e => { mx = e.clientX; my = e.clientY; if (tip.classList.contains("show")) placeTip(); });
+document.addEventListener("mouseover", e => {
+  const el = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (el === tipEl) return;
+  hideTip(); tipEl = el;
+  if (!el) return;
+  tipTimer = setTimeout(() => {
+    if (!document.contains(el)) return;
+    buildTip(el.dataset.tip, el.dataset.tipKind || "rich", el.dataset.tipState);
+    placeTip(); tip.classList.add("show");
+  }, el.dataset.tipKind === "plain" ? 150 : 250);
+});
+document.addEventListener("scroll", hideTip, true);
+document.addEventListener("mouseleave", hideTip);
+
+const TXCLS = {succeeded:"ok", pending:"ok", stuck:"crit", failed:"crit", mixed:"warn"};
+const TX_PAGE = 20; let txPage = 0;
+async function loadTx(resetPage = false) {
+  if (resetPage === true) txPage = 0;
+  const q = new URLSearchParams({limit: String(TX_PAGE), offset: String(txPage * TX_PAGE)});
+  if ($("txstate").value) q.set("state", $("txstate").value);
+  if ($("txkey").value.trim()) q.set("key", $("txkey").value.trim());
+  if ($("txnode").value) q.set("node", $("txnode").value);
+  const [ak, av] = $("txage").value.split(":"); if (ak) q.set(ak + "_age", av);
+  let d;
+  try { const r = await fetch("/transactions?" + q); if (!r.ok) throw new Error("HTTP " + r.status); d = await r.json(); }
+  catch (e) { return; }
+  if (txPage > 0 && !d.items.length && d.total > 0) { txPage = Math.ceil(d.total / TX_PAGE) - 1; return loadTx(); }  // list shrank
+  const box = $("tx");
+  if (!d.enabled) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  const nsel = $("txnode"), have = [...nsel.options].slice(1).map(o => o.value);
+  if (JSON.stringify(have) !== JSON.stringify(d.nodes || [])) {
+    const cur = nsel.value;
+    nsel.innerHTML = '<option value="">all nodes</option>' + (d.nodes || []).map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    nsel.value = cur;
+  }
+  const bf = d.backfill || {};
+  $("txmeta").textContent = `· last ${fmtDur(d.window_seconds)} · ${fmtNum(d.tracked)} tracked · stuck after ${fmtDur(d.stuck_after_seconds)}` +
+    (bf.state && bf.state !== "done" ? ` · history: ${bf.state}${bf.error ? " (" + bf.error + ")" : ""}` : "") +
+    (d.node ? ` · node ${esc(d.node)}: pending/stuck can't be attributed to a node until an outcome arrives (see "all nodes")` : "");
+  const lat = d.latency_seconds || {};
+  const sites = Object.entries(d.outcomes_by_site || {}).map(([s, c]) => `${esc(s)} ${c.success}✓ ${c.error}✗`).join(" · ");
+  $("txcounts").innerHTML = Object.entries(d.counts).map(([s, n]) => `<span class="pill ${TXCLS[s]}" style="margin-right:6px">${s} ${fmtNum(n)}</span>`).join("") +
+    `<span class="mut"> median ${lat.median ?? "—"}s · p95 ${lat.p95 ?? "—"}s${sites ? " · " + sites : ""}` +
+    (d.unmatched_outcomes ? ` · ${fmtNum(d.unmatched_outcomes)} outcomes with no known transaction (` +
+      Object.entries(d.unmatched_by_topic || {}).map(([t, n]) => `${esc(t.split(".").slice(-2).join("."))}: ${fmtNum(n)}`).join(", ") + `)` : "") + `</span>`;
+  const f = ts => ts ? new Date(ts*1000).toLocaleString(undefined, {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "—";
+  const none = $("txstate").value === "attention" && !$("txkey").value.trim() && !$("txage").value
+    ? "Nothing needs attention: no stuck, failed, mixed or pending transactions. Choose “all states” to see the rest."
+    : "Nothing matches.";
+  if (tipEl && $("txlist").contains(tipEl)) hideTip();   // the hovered element is about to be replaced
+  $("txlist").innerHTML = !d.items.length ? `<div class="mut">${none}</div>` :
+    `<table><thead><tr><th>Item</th><th>State</th><th>Method</th><th>Transaction</th><th>Age</th><th>Outcomes</th><th>Latency</th></tr></thead><tbody>` +
+    d.items.map(i => `<tr${i.problem ? ` data-tip="${attr(i.problem)}" data-tip-state="${i.state}" style="cursor:help"` : ""}><td style="word-break:break-all">${esc(i.key || "—")}</td>
+      <td><span class="pill ${TXCLS[i.state]}">${i.state}</span></td><td>${esc(i.method || "—")}</td>
+      <td>${f(i.transaction_ts)}</td><td>${fmtDur(i.age_seconds)}</td>
+      <td>${i.outcomes.length ? i.outcomes.map(o => `<span data-tip="${attr(o.site + " " + o.kind + " · " + f(o.ts) + (o.reason ? " · " + o.reason : ""))}" data-tip-kind="plain" style="color:var(--${o.kind === "success" ? "ok" : "crit"});cursor:help">${esc(o.site)} ${o.kind === "success" ? "✓" : "✗"}</span>`).join(" &nbsp;") : "—"}</td>
+      <td>${i.latency_seconds != null ? i.latency_seconds + "s" : "—"}</td></tr>`).join("") + `</tbody></table>`;
+  const pages = Math.max(1, Math.ceil(d.total / TX_PAGE)), from = d.total ? txPage * TX_PAGE + 1 : 0;
+  $("txpager").innerHTML = d.total > TX_PAGE || txPage > 0 ? `<button id="txprev" ${txPage === 0 ? "disabled" : ""}>‹ Prev</button>
+    <span class="mut" style="margin:0 10px">${fmtNum(from)}–${fmtNum(Math.min(d.total, (txPage + 1) * TX_PAGE))} of ${fmtNum(d.total)} · page ${txPage + 1}/${pages}</span>
+    <button id="txnext" ${txPage + 1 >= pages ? "disabled" : ""}>Next ›</button>` : (d.total ? `<span class="mut">${fmtNum(d.total)} shown</span>` : "");
+  if ($("txprev")) { $("txprev").onclick = () => { txPage--; loadTx(); }; $("txnext").onclick = () => { txPage++; loadTx(); }; }
+}
+$("txrefresh").onclick = () => loadTx();   // keeps the current page
+$("txstate").onchange = () => loadTx(true); $("txnode").onchange = () => loadTx(true);
+$("txage").onchange = () => loadTx(true);
+$("txkey").onkeydown = e => { if (e.key === "Enter") loadTx(true); };
+loadTx(); setInterval(() => loadTx(), 15000);
+
+$("pause").onclick =() => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+$("clear").onclick = () => { $("msgs").innerHTML = ""; };
+
+const es = new EventSource("/stream");
+es.addEventListener("status", e => renderStatus(JSON.parse(e.data)));
+es.addEventListener("message", e => { if (!paused) addMsg(JSON.parse(e.data)); });
+es.onerror = () => { $("overall").className = "pill crit"; $("overall").textContent = "disconnected"; };
+setInterval(() => lastStatus && renderStatus(lastStatus), 5000); // refresh "ago" labels
+selectTopic(null);
+</script>
+</body>
+</html>

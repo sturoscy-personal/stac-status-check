@@ -1,0 +1,11 @@
+services:
+  healthcheck:
+    build: .
+    image: stac-topic-healthcheck:latest
+    env_file: .env
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    # Mount a CA bundle if your brokers use a private CA:
+    # volumes:
+    #   - ./ca.pem:/etc/ssl/kafka-ca.pem:ro

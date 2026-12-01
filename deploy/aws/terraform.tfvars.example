@@ -1,0 +1,47 @@
+# Copy to <environment>.tfvars and fill in. Do not commit real values.
+# Pass secrets via the environment instead of the file if you prefer:
+#   export TF_VAR_kafka_api_key=... TF_VAR_kafka_api_secret=... TF_VAR_globus_client_secret=...
+
+region      = "us-east-1"
+environment = "production"
+
+# --- existing network ---
+vpc_id             = "vpc-0123456789abcdef0"
+public_subnet_ids  = ["subnet-aaaa", "subnet-bbbb"]   # ALB (different AZs)
+private_subnet_ids = ["subnet-cccc", "subnet-dddd"]   # task; needs a NAT gateway for outbound access
+# allowed_cidrs    = ["203.0.113.0/24"]               # optional extra restriction
+
+# --- Kafka (Confluent Cloud) ---
+kafka_bootstrap_servers = "pkc-xxxxx.us-east-1.aws.confluent.cloud:9092"
+kafka_api_key           = "CHANGE_ME"
+kafka_api_secret        = "CHANGE_ME"
+
+topics = [
+  "esgf2.production-environment.transactions",
+  "esgf2.production-environment.east.success",
+  "esgf2.production-environment.west.success",
+  "esgf2.production-environment.east.errors",
+  "esgf2.production-environment.west.errors",
+]
+error_topics = [
+  "esgf2.production-environment.east.errors",
+  "esgf2.production-environment.west.errors",
+]
+active_topics = ["esgf2.production-environment.transactions"]
+
+extra_env = {
+  # CORRELATION_WINDOW_SECONDS = "86400"
+  # STUCK_AFTER_SECONDS        = "900"
+}
+
+# --- DNS + certificate: Terraform creates the Route 53 record and a DNS-validated ACM cert in this zone ---
+# hostname          = "stac-status-integration.esgf-west.org"
+# route53_zone_name = "esgf-west.org"   # default
+
+# --- HTTPS: leave empty to use a self-signed certificate until you have a domain ---
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
+
+# --- Globus sign-in: leave empty for the first apply (the ALB then answers 503) ---
+# globus_client_id       = "..."
+# globus_client_secret   = "..."
+# globus_allowed_domains = ["uchicago.edu"]
